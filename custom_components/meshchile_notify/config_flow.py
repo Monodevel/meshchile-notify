@@ -14,8 +14,8 @@ from .const import (
 )
 from .protocol import ProtocolError, validate_config
 from .transport import AuthError, TransportError, check_connection
-from .usb_protocol import validate_usb_config
-from .usb_transport import check_usb
+from .usb_protocol import validate_usb_selection
+from .usb_transport import configure_usb
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,18 +38,24 @@ def _mqtt_schema(values: dict) -> vol.Schema:
     })
 
 
-def _usb_schema(values: dict) -> vol.Schema:
-    return vol.Schema({
+def _usb_schema(values: dict, kind: str) -> vol.Schema:
+    fields = {
         vol.Required("serial_port", default=values.get("serial_port", DEFAULT_SERIAL_PORT)): str,
         vol.Required("usb_channel", default=values.get("usb_channel", DEFAULT_USB_CHANNEL)): str,
-        vol.Required("verify_hashtag", default=values.get("verify_hashtag", True)): bool,
+        vol.Required("apply_channel", default=values.get("apply_channel", False)): bool,
         vol.Required("max_bytes", default=values.get("max_bytes", DEFAULT_USB_MAX_BYTES)):
             vol.All(vol.Coerce(int), vol.Range(min=1, max=120)),
-    })
+    }
+    if kind == "private":
+        # Deliberately never prefill or retain the PSK in config entries.
+        fields[vol.Required("psk")] = selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        )
+    return vol.Schema(fields)
 
 
 class MeshChileConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Choose a single transport and update it without changing the firmware."""
+    """Configure one transport and one USB alert channel."""
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
@@ -61,29 +67,42 @@ class MeshChileConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_menu(step_id="reconfigure", menu_options=["usb", "mqtt"])
 
     async def async_step_usb(self, user_input=None):
-        return await self._process("usb", user_input)
+        return self.async_show_menu(step_id="usb", menu_options=["usb_hashtag", "usb_private"])
+
+    async def async_step_usb_hashtag(self, user_input=None):
+        return await self._process("usb", user_input, "hashtag")
+
+    async def async_step_usb_private(self, user_input=None):
+        return await self._process("usb", user_input, "private")
 
     async def async_step_mqtt(self, user_input=None):
         return await self._process("mqtt", user_input)
 
-    async def _process(self, mode, user_input):
+    async def _process(self, mode, user_input, kind=None):
         editing = self.source == config_entries.SOURCE_RECONFIGURE
         entry = self._get_reconfigure_entry() if editing else None
         previous = dict(entry.data) if entry else {}
         values = previous if previous.get("transport", "mqtt") == mode else {}
         errors = {}
         if user_input is not None:
-            values = user_input
+            # Never put a PSK or password into form defaults, even on error.
+            values = {k: v for k, v in user_input.items() if k not in ("psk", "password")}
             try:
+                # Check entry identity before any user-approved persistent radio change.
+                await self.async_set_unique_id(DOMAIN)
+                if editing:
+                    self._abort_if_unique_id_mismatch()
+                else:
+                    self._abort_if_unique_id_configured()
                 if mode == "usb":
-                    data = validate_usb_config(user_input)
+                    data, secret, apply = validate_usb_selection(user_input, kind)
                     if previous.get("origin_bridge"):
                         data["origin_bridge"] = previous["origin_bridge"]
                     active = getattr(entry, "runtime_data", None) if entry else None
                     if active is not None:
-                        await active.async_check_usb(data)
+                        await active.async_configure_usb(data, secret, apply)
                     else:
-                        await self.hass.async_add_executor_job(check_usb, data)
+                        await self.hass.async_add_executor_job(configure_usb, data, secret, apply)
                 else:
                     data = validate_config(user_input)
                     data["transport"] = "mqtt"
@@ -98,12 +117,9 @@ class MeshChileConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     _LOGGER.warning("MeshChile USB: %s", err)
                 errors["base"] = "usb_failed" if mode == "usb" else "cannot_connect"
             else:
-                await self.async_set_unique_id(DOMAIN)
                 if editing:
-                    self._abort_if_unique_id_mismatch()
-                    # Replace previous transport fields, keeping the bridge ID if present.
                     return self.async_update_reload_and_abort(entry, data=data)
-                self._abort_if_unique_id_configured()
                 return self.async_create_entry(title="MeshChile Notify", data=data)
-        schema = _usb_schema(values) if mode == "usb" else _mqtt_schema(values)
-        return self.async_show_form(step_id=mode, data_schema=schema, errors=errors)
+        schema = _usb_schema(values, kind) if mode == "usb" else _mqtt_schema(values)
+        step_id = f"usb_{kind}" if mode == "usb" else "mqtt"
+        return self.async_show_form(step_id=step_id, data_schema=schema, errors=errors)

@@ -37,6 +37,8 @@ serial.SerialException=SerialException
 class FakePort:
     instances=[]
     hashtag="ha-alertas"
+    psk="01" * 16
+    omit_config_ack=False
     reply=b"  -> OK - test sent, but automatic alerts are OFF (run 'set alert on')\r\n"
     blocked=False
     boot_attempts=0
@@ -73,6 +75,19 @@ class FakePort:
                 self.rx.extend(b"U: RX, len=55\r\nver\r\n  -> v1.18.0-example-observer\r\n")
         elif command=="get alert.hashtag":
             self.rx.extend(("get alert.hashtag\r\n  -> > #"+self.hashtag+"\r\n").encode())
+        elif command=="get alert.psk":
+            self.rx.extend(("get alert.psk\r\n  -> > "+self.psk+"\r\n").encode())
+        elif command.startswith("set alert.psk "):
+            type(self).psk=command.split()[-1].upper()
+            type(self).hashtag="(unset)"
+            # The CLI may echo the raw key. The application never logs it.
+            self.rx.extend(raw + b"\n")
+            if not self.omit_config_ack:
+                self.rx.extend(b"  -> OK - alert.psk updated\r\n")
+        elif command.startswith("set alert.hashtag "):
+            type(self).hashtag=command.split()[-1]
+            if not self.omit_config_ack:
+                self.rx.extend(("  -> OK - alert.hashtag: "+self.hashtag+"\r\n").encode())
         elif command.startswith("alert test "):
             self.rx.extend(b"U: TX, len=53\r\n")
             self.rx.extend(self.reply)
@@ -121,12 +136,50 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(usb_protocol.parse_hashtag("  -> > #ha-alertas"),"ha-alertas")
 
 
+    def test_private_selection_does_not_persist_key(self):
+        key="ab"*16
+        cfg, secret, apply=usb_protocol.validate_usb_selection(
+            {**BASE, "psk":key, "apply_channel":True}, "private")
+        self.assertEqual(secret,key)
+        self.assertTrue(apply)
+        self.assertEqual(cfg["channel_kind"],"private")
+        self.assertNotIn("psk",cfg)
+        self.assertNotIn("apply_channel",cfg)
+        self.assertNotIn(key,str(cfg))
+        self.assertEqual(cfg["psk_fingerprint"],usb_protocol.psk_fingerprint(key.upper()))
+
+    def test_invalid_psk_rejected(self):
+        for key in ["short", "z"*32, "aa"*15+"\n"+"bb"]:
+            with self.assertRaises(protocol.ProtocolError):
+                usb_protocol.validate_usb_selection({**BASE,"psk":key},"private")
+
+    def test_hashtag_selection(self):
+        cfg, secret, apply=usb_protocol.validate_usb_selection(
+            {**BASE,"usb_channel":"#new-alerts"},"hashtag")
+        self.assertEqual(cfg["usb_channel"],"new-alerts")
+        self.assertIsNone(secret)
+        self.assertFalse(apply)
+        for name in ("Public","#test","#bot"):
+            with self.assertRaises(protocol.ProtocolError):
+                usb_protocol.validate_usb_selection({**BASE,"usb_channel":name},"hashtag")
+
+    def test_psk_parser_masks_secret(self):
+        key="ab"*16
+        result=usb_protocol.parse_psk_fingerprint(" -> > "+key.upper())
+        self.assertNotEqual(result,key)
+        self.assertEqual(result,usb_protocol.psk_fingerprint(key))
+        self.assertEqual(usb_protocol.parse_psk_fingerprint(" -> > (unset)"),"")
+        self.assertIsNone(usb_protocol.parse_psk_fingerprint("set alert.psk "+key))
+
+
 class TransportTest(unittest.TestCase):
     def setUp(self):
         FakePort.instances.clear()
         FakePort.blocked=False
         FakePort.boot_attempts=0
         FakePort.hashtag="ha-alertas"
+        FakePort.psk="01"*16
+        FakePort.omit_config_ack=False
         FakePort.reply=b" -> OK - test sent, but automatic alerts are OFF\r\n"
         self.sleep=patch.object(usb_transport.time,"sleep",return_value=None)
         self.sleep.start()
@@ -207,3 +260,59 @@ class TransportTest(unittest.TestCase):
             self.assertEqual(FakePort.instances[-1].writes,[b"ver\r",b"get alert.hashtag\r"])
         finally:
             connection.close()
+
+    def test_configure_private_and_verify_before_send(self):
+        key="ab"*16
+        cfg, secret, apply=usb_protocol.validate_usb_selection(
+            {**BASE,"psk":key,"apply_channel":True},"private")
+        connection=usb_transport.UsbConnection(cfg)
+        try:
+            connection.configure(cfg,secret,apply)
+            connection.send("alert test Hello")
+            writes=FakePort.instances[-1].writes
+            self.assertEqual(sum(x.startswith(b"set alert.psk ") for x in writes),1)
+            self.assertEqual(FakePort.hashtag,"(unset)")
+            self.assertEqual(FakePort.psk,key.upper())
+            self.assertEqual(writes[-3:],[b"get alert.hashtag\r",b"get alert.psk\r",b"alert test Hello\r"])
+        finally:
+            connection.close()
+
+    def test_private_verification_only_no_write_on_mismatch(self):
+        cfg, secret, apply=usb_protocol.validate_usb_selection(
+            {**BASE,"psk":"ab"*16,"apply_channel":False},"private")
+        with self.assertRaises(TransportError):
+            usb_transport.configure_usb(cfg,secret,apply)
+        self.assertFalse(any(x.startswith(b"set ") for x in FakePort.instances[-1].writes))
+
+    def test_existing_correct_private_no_reconfiguration(self):
+        key="ab"*16
+        FakePort.hashtag="(unset)"
+        FakePort.psk=key.upper()
+        cfg, secret, apply=usb_protocol.validate_usb_selection(
+            {**BASE,"psk":key,"apply_channel":True},"private")
+        usb_transport.configure_usb(cfg,secret,apply)
+        self.assertFalse(any(x.startswith(b"set ") for x in FakePort.instances[-1].writes))
+
+    def test_private_key_changed_blocks_send(self):
+        FakePort.hashtag="(unset)"
+        FakePort.psk="cd"*16
+        cfg, _, _=usb_protocol.validate_usb_selection({**BASE,"psk":"ab"*16},"private")
+        with self.assertRaises(TransportError):
+            usb_transport.publish_usb(cfg,"alert test Must not send")
+        self.assertFalse(any(x.startswith(b"alert test ") for x in FakePort.instances[-1].writes))
+
+    def test_configure_hashtag_from_private(self):
+        FakePort.hashtag="(unset)"
+        cfg, secret, apply=usb_protocol.validate_usb_selection(
+            {**BASE,"usb_channel":"#new-alerts","apply_channel":True},"hashtag")
+        usb_transport.configure_usb(cfg,secret,apply)
+        self.assertEqual(FakePort.hashtag,"new-alerts")
+        self.assertIn(b"set alert.hashtag new-alerts\r",FakePort.instances[-1].writes)
+
+    def test_config_write_ack_lost_verifies_without_replay(self):
+        FakePort.omit_config_ack=True
+        cfg, secret, apply=usb_protocol.validate_usb_selection(
+            {**BASE,"psk":"ab"*16,"apply_channel":True},"private")
+        with patch.object(usb_transport,"REPLY_TIMEOUT",.005):
+            usb_transport.configure_usb(cfg,secret,apply)
+        self.assertEqual(sum(x.startswith(b"set alert.psk ") for x in FakePort.instances[-1].writes),1)

@@ -8,7 +8,10 @@ from typing import Callable
 import serial
 
 from .transport import TransportError
-from .usb_protocol import parse_alert_reply, parse_hashtag, parse_version
+from .usb_protocol import (
+    parse_alert_reply, parse_hashtag, parse_version, parse_psk_fingerprint,
+    parse_channel_write_reply, psk_fingerprint,
+)
 
 BAUD = 115200
 READ_TIMEOUT = 0.15
@@ -22,6 +25,10 @@ USB_ERROR = (
     "USB no disponible: revisa la ruta, permisos, cable y que picocom/"
     "otra integración esté cerrada."
 )
+
+
+class ChannelMismatch(TransportError):
+    """The firmware reports a different destination."""
 
 
 class Session:
@@ -72,16 +79,61 @@ class Session:
             "No se detectó una consola MeshCore Observer después de esperar su arranque."
         )
 
-    def verify_channel(self, config: dict) -> None:
-        if not config.get("verify_hashtag", True):
-            return
+    def read_hashtag(self) -> str:
         self.clear_input()
         self.write("get alert.hashtag")
-        channel = self.wait_for(parse_hashtag, PROBE_TIMEOUT)
-        if channel != config["usb_channel"]:
-            raise TransportError(
-                "El hashtag de alertas configurado en el Heltec no coincide con Home Assistant."
-            )
+        return self.wait_for(parse_hashtag, PROBE_TIMEOUT)
+
+    def read_psk_fingerprint(self) -> str:
+        self.clear_input()
+        self.write("get alert.psk")
+        try:
+            return self.wait_for(parse_psk_fingerprint, PROBE_TIMEOUT)
+        except TransportError as err:
+            raise TransportError("No se pudo verificar la configuración PSK por USB.") from err
+
+    def verify_channel(self, config: dict) -> None:
+        if config.get("channel_kind") == "private":
+            if self.read_hashtag().lower() not in ("(unset)", "unset", "(sin definir)", ""):
+                raise ChannelMismatch("La radio tiene un hashtag activo, no el canal privado esperado.")
+            if self.read_psk_fingerprint() != config.get("psk_fingerprint"):
+                raise ChannelMismatch("La PSK de la radio no coincide con la configuración.")
+        elif config.get("verify_hashtag", True):
+            if self.read_hashtag() != config["usb_channel"]:
+                raise ChannelMismatch(
+                    "El hashtag de alertas configurado en el Heltec no coincide con Home Assistant."
+                )
+
+    def configure_channel(self, config: dict, secret: str | None, apply: bool) -> None:
+        """Read existing configuration; only write on explicit approval and mismatch."""
+        # Preflight private getter before changing any persistent radio settings.
+        if config.get("channel_kind") == "private":
+            self.read_psk_fingerprint()
+        try:
+            self.verify_channel(config)
+            return
+        except ChannelMismatch:
+            if not apply:
+                raise
+
+        if config.get("channel_kind") == "private":
+            if secret is None or psk_fingerprint(secret) != config.get("psk_fingerprint"):
+                raise TransportError("No se proporcionó una PSK válida para configurar el Heltec.")
+            command = "set alert.psk " + secret
+        else:
+            command = "set alert.hashtag " + config["usb_channel"]
+
+        self.clear_input()
+        self.write(command)
+        try:
+            reply = self.wait_for(parse_channel_write_reply, REPLY_TIMEOUT)
+        except TransportError:
+            # A lost acknowledgement is ambiguous: inspect, never replay.
+            self.verify_channel(config)
+            return
+        if reply != "ok":
+            raise TransportError("El Heltec rechazó el cambio de canal.")
+        self.verify_channel(config)
 
 
 class UsbConnection:
@@ -140,6 +192,17 @@ class UsbConnection:
             self.close()
             raise
 
+    def configure(self, config: dict, secret: str | None, apply: bool) -> None:
+        """Program the selected channel after explicit configuration-form approval."""
+        try:
+            self._ensure_session().configure_channel(config, secret, apply)
+        except (OSError, serial.SerialException) as err:
+            self.close()
+            raise TransportError(USB_ERROR) from err
+        except TransportError:
+            self.close()
+            raise
+
     def send(self, command: str) -> None:
         if not command.startswith("alert test ") or not command.isprintable():
             raise TransportError("Comando de notificación USB no válido.")
@@ -181,5 +244,14 @@ def publish_usb(config: dict, command: str) -> None:
     connection = UsbConnection(config)
     try:
         connection.send(command)
+    finally:
+        connection.close()
+
+
+def configure_usb(config: dict, secret: str | None, apply: bool) -> None:
+    """Temporary connection for a user's explicit channel configuration."""
+    connection = UsbConnection(config)
+    try:
+        connection.configure(config, secret, apply)
     finally:
         connection.close()

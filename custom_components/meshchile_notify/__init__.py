@@ -14,7 +14,7 @@ from .const import DOMAIN, SERVICE_SEND
 from .protocol import ProtocolError, RateLimiter, make_message
 from .transport import TransportError, publish_message
 from .usb_protocol import build_alert_command
-from .usb_transport import UsbConnection, check_usb
+from .usb_transport import UsbConnection, check_usb, configure_usb
 
 PLATFORMS = [Platform.NOTIFY]
 SERVICE_SCHEMA = vol.Schema({
@@ -34,6 +34,7 @@ class MeshChileClient:
         self.rate = RateLimiter()
         self.pending = 0
         self.closed = False
+        self.reconfiguring = False
         self.usb = UsbConnection(self.data) if self.data.get("transport") == "usb" else None
 
     async def async_check_usb(self, config: dict):
@@ -49,6 +50,36 @@ class MeshChileClient:
                 raise TransportError("La integración se está descargando.")
             await self.hass.async_add_executor_job(verify)
 
+    async def async_configure_usb(self, config: dict, secret: str | None, apply: bool):
+        """Change the radio destination atomically with respect to active sends."""
+        def configure():
+            if self.usb is not None and self.usb.same_port(config):
+                self.usb.configure(config, secret, apply)
+            else:
+                configure_usb(config, secret, apply)
+
+        async with self.lock:
+            if self.closed:
+                raise TransportError("La integración se está descargando.")
+            previous_state = self.reconfiguring
+            self.reconfiguring = True
+            job = self.hass.async_add_executor_job(configure)
+            try:
+                await asyncio.shield(job)
+            except asyncio.CancelledError:
+                try:
+                    await job
+                finally:
+                    # The desired change may already have been written.
+                    self.reconfiguring = previous_state or apply
+                raise
+            except TransportError:
+                # A rejected or ambiguous write may have changed the radio.
+                # Block old notifications until reconfiguration or reload.
+                self.reconfiguring = previous_state or apply
+                raise
+            # Prevent old-channel actions before the config-flow reload completes.
+
     async def async_send(self, channel: str, message: str, title: str | None = None):
         usb = self.data.get("transport", "mqtt") == "usb"
         try:
@@ -59,13 +90,13 @@ class MeshChileClient:
                 make_message(self.data, channel, message, title)
         except ProtocolError as err:
             raise HomeAssistantError(str(err)) from err
-        if self.closed or self.pending >= 5:
+        if self.closed or self.reconfiguring or self.pending >= 5:
             raise HomeAssistantError("MeshChile no disponible o cola completa (máx. 5).")
         self.pending += 1
         try:
             async with self.lock:
-                if self.closed:
-                    raise HomeAssistantError("MeshChile se está descargando.")
+                if self.closed or self.reconfiguring:
+                    raise HomeAssistantError("MeshChile se está descargando o reconfigurando.")
                 delay = self.rate.delay(time.monotonic())
                 if delay > 15:
                     raise HomeAssistantError(
@@ -73,8 +104,8 @@ class MeshChileClient:
                     )
                 if delay:
                     await asyncio.sleep(delay)
-                if self.closed:
-                    raise HomeAssistantError("MeshChile se está descargando.")
+                if self.closed or self.reconfiguring:
+                    raise HomeAssistantError("MeshChile se está descargando o reconfigurando.")
                 self.rate.record(time.monotonic())
                 if usb:
                     command = build_alert_command(self.data, channel, message, title)

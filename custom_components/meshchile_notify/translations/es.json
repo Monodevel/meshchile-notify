@@ -18,13 +18,11 @@
         }
       },
       "usb": {
-        "title": "MeshChile USB",
-        "description": "Configura la radio previamente por consola. La prueba de conexión es de solo lectura. Cierra picocom y cualquier otro cliente serial. Si usas una clave privada, desactiva la verificación de hashtag después de comprobar manualmente el canal.",
-        "data": {
-          "serial_port": "Puerto serial Linux",
-          "usb_channel": "Nombre del canal de alertas",
-          "verify_hashtag": "Verificar hashtag del Heltec",
-          "max_bytes": "Máximo de bytes de texto UTF-8 (incluye título)"
+        "title": "Tipo de canal USB",
+        "description": "El firmware permite un único canal de alertas. El hashtag es un canal compartido, no confidencial; el privado utiliza una PSK.",
+        "menu_options": {
+          "usb_hashtag": "Canal hashtag (#)",
+          "usb_private": "Canal privado (PSK)"
         }
       },
       "mqtt": {
@@ -41,13 +39,34 @@
           "origin_island": "Identificador de isla (ej. ABC)",
           "max_bytes": "Máximo de bytes UTF-8 (incluye título)"
         }
+      },
+      "usb_hashtag": {
+        "title": "Canal hashtag USB",
+        "description": "Si marcas la opción Configurar el canal, se aplicará el hashtag al Heltec. Si está desmarcada, solo se comprobará que ya esté configurado. No se cambia el estado de las alertas automáticas.",
+        "data": {
+          "serial_port": "Puerto serial Linux",
+          "usb_channel": "Nombre del canal",
+          "apply_channel": "Configurar el canal en el Heltec (reemplaza el canal actual)",
+          "max_bytes": "Máximo de bytes UTF-8"
+        }
+      },
+      "usb_private": {
+        "title": "Canal privado USB",
+        "description": "Introduce la misma PSK de 32 caracteres hexadecimales que utilizará el receptor. Si marcas Configurar el canal, se sustituirá el canal actual del Heltec. Home Assistant conservará solo la huella SHA-256 de la PSK.",
+        "data": {
+          "serial_port": "Puerto serial Linux",
+          "usb_channel": "Nombre del canal",
+          "apply_channel": "Configurar el canal en el Heltec (reemplaza el canal actual)",
+          "max_bytes": "Máximo de bytes UTF-8",
+          "psk": "Clave privada PSK (32 caracteres hexadecimales)"
+        }
       }
     },
     "error": {
       "cannot_connect": "No se pudo conectar al broker MQTT por TLS. Comprueba el host, puerto, certificados y conectividad.",
       "invalid_auth": "El broker rechazó las credenciales.",
-      "invalid_config": "Configuración inválida: revisa canales, prefijo, remitente e isla.",
-      "usb_failed": "No se pudo verificar el Heltec. Comprueba el puerto USB, permisos, que esté libre y que get alert.hashtag coincida con el canal."
+      "invalid_config": "Configuración inválida. Revisa el nombre de canal, la PSK de 32 caracteres hexadecimales y los demás campos.",
+      "usb_failed": "No se pudo configurar o verificar el Heltec. Revisa el puerto y canal; los registros de Home Assistant incluyen la causa sin mostrar la PSK."
     },
     "abort": {
       "single_instance_allowed": "Solo se permite una instancia.",

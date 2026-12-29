@@ -18,13 +18,11 @@
         }
       },
       "usb": {
-        "title": "MeshChile USB",
-        "description": "Configure the radio via CLI first. Connection check is read-only. Close picocom and other serial clients. For a preconfigured private key, turn off hashtag verification only after manually verifying the destination.",
-        "data": {
-          "serial_port": "Linux serial device",
-          "usb_channel": "Alert channel name",
-          "verify_hashtag": "Verify radio hashtag",
-          "max_bytes": "Maximum UTF-8 text bytes (including title)"
+        "title": "USB channel type",
+        "description": "The firmware has one alert channel. Hashtags are shared, not confidential; private channels use a PSK.",
+        "menu_options": {
+          "usb_hashtag": "Hashtag channel (#)",
+          "usb_private": "Private channel (PSK)"
         }
       },
       "mqtt": {
@@ -41,13 +39,34 @@
           "origin_island": "Island identifier (e.g. ABC)",
           "max_bytes": "Maximum UTF-8 bytes (including title)"
         }
+      },
+      "usb_hashtag": {
+        "title": "USB hashtag channel",
+        "description": "Enable Configure the radio to set the hashtag. When disabled, only verify the preconfigured destination. Automatic alert settings are unchanged.",
+        "data": {
+          "serial_port": "Linux serial device",
+          "usb_channel": "Channel name",
+          "apply_channel": "Configure the radio (replaces the existing alert channel)",
+          "max_bytes": "Maximum UTF-8 bytes"
+        }
+      },
+      "usb_private": {
+        "title": "USB private channel",
+        "description": "Enter the same 32-hex-character PSK as your receiving device. Enable Configure the radio to replace its current alert channel. Home Assistant stores only the PSK's SHA-256 fingerprint.",
+        "data": {
+          "serial_port": "Linux serial device",
+          "usb_channel": "Channel name",
+          "apply_channel": "Configure the radio (replaces the existing alert channel)",
+          "max_bytes": "Maximum UTF-8 bytes",
+          "psk": "Private PSK (32 hex characters)"
+        }
       }
     },
     "error": {
       "cannot_connect": "Unable to connect over MQTT TLS. Check connectivity and certificates.",
       "invalid_auth": "The broker rejected the credentials.",
-      "invalid_config": "Invalid configuration. Check channels, prefix, sender and island.",
-      "usb_failed": "Could not verify the Heltec. Check device path, permissions, that the port is free, and the configured alert hashtag."
+      "invalid_config": "Invalid configuration. Check the channel, 32-hex-character PSK, and other settings.",
+      "usb_failed": "Could not configure or verify the Heltec. Check the port and channel. Home Assistant logs the cause without the PSK."
     },
     "abort": {
       "single_instance_allowed": "Only one instance is allowed.",
