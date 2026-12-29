@@ -1,0 +1,23 @@
+send_message:
+  name: Send MeshChile notification
+  description: Send a message to the configured USB alert channel or a configured MQTT channel.
+  fields:
+    channel:
+      name: Channel
+      description: Exact configured channel name (case-sensitive). USB uses a single preset radio channel.
+      required: true
+      example: ha-alertas
+      selector:
+        text:
+    message:
+      name: Message
+      required: true
+      example: "Prueba de Home Assistant"
+      selector:
+        text:
+    title:
+      name: Title
+      description: Optional prefix, counted in the message byte limit.
+      required: false
+      selector:
+        text:

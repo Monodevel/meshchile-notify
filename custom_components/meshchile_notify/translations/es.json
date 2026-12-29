@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Transporte MeshChile",
+        "description": "USB funciona localmente sin Internet. MQTT usa un broker independiente.",
+        "menu_options": {
+          "usb": "USB directo · sin Internet",
+          "mqtt": "MQTT · broker remoto o local"
+        }
+      },
+      "reconfigure": {
+        "title": "Transporte MeshChile",
+        "description": "USB funciona localmente sin Internet. MQTT usa un broker independiente.",
+        "menu_options": {
+          "usb": "USB directo · sin Internet",
+          "mqtt": "MQTT · broker remoto o local"
+        }
+      },
+      "usb": {
+        "title": "MeshChile USB",
+        "description": "Configura la radio previamente por consola. La prueba de conexión es de solo lectura. Cierra picocom y cualquier otro cliente serial. Si usas una clave privada, desactiva la verificación de hashtag después de comprobar manualmente el canal.",
+        "data": {
+          "serial_port": "Puerto serial Linux",
+          "usb_channel": "Nombre del canal de alertas",
+          "verify_hashtag": "Verificar hashtag del Heltec",
+          "max_bytes": "Máximo de bytes de texto UTF-8 (incluye título)"
+        }
+      },
+      "mqtt": {
+        "title": "Conectar con MeshChile",
+        "description": "La integración usa su propia conexión MQTT TLS, sin depender de la integración MQTT de Home Assistant. Introduce una cuenta autorizada para publicar en los canales.",
+        "data": {
+          "host": "Servidor MQTT",
+          "port": "Puerto TLS",
+          "username": "Usuario MQTT",
+          "password": "Contraseña MQTT",
+          "prefix": "Prefijo MQTT",
+          "channels": "Canales separados por coma (sensibles a mayúsculas)",
+          "sender": "Nombre del remitente",
+          "origin_island": "Identificador de isla (ej. ABC)",
+          "max_bytes": "Máximo de bytes UTF-8 (incluye título)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No se pudo conectar al broker MQTT por TLS. Comprueba el host, puerto, certificados y conectividad.",
+      "invalid_auth": "El broker rechazó las credenciales.",
+      "invalid_config": "Configuración inválida: revisa canales, prefijo, remitente e isla.",
+      "usb_failed": "No se pudo verificar el Heltec. Comprueba el puerto USB, permisos, que esté libre y que get alert.hashtag coincida con el canal."
+    },
+    "abort": {
+      "single_instance_allowed": "Solo se permite una instancia.",
+      "already_configured": "Ya está configurado.",
+      "reconfigure_successful": "Configuración actualizada.",
+      "unique_id_mismatch": "No coincide la identidad de la integración."
+    }
+  }
+}

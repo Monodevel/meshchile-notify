@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MeshChile transport",
+        "description": "USB operates locally without Internet. MQTT uses an independent broker.",
+        "menu_options": {
+          "usb": "Direct USB · offline",
+          "mqtt": "MQTT · remote or local broker"
+        }
+      },
+      "reconfigure": {
+        "title": "MeshChile transport",
+        "description": "USB operates locally without Internet. MQTT uses an independent broker.",
+        "menu_options": {
+          "usb": "Direct USB · offline",
+          "mqtt": "MQTT · remote or local broker"
+        }
+      },
+      "usb": {
+        "title": "MeshChile USB",
+        "description": "Configure the radio via CLI first. Connection check is read-only. Close picocom and other serial clients. For a preconfigured private key, turn off hashtag verification only after manually verifying the destination.",
+        "data": {
+          "serial_port": "Linux serial device",
+          "usb_channel": "Alert channel name",
+          "verify_hashtag": "Verify radio hashtag",
+          "max_bytes": "Maximum UTF-8 text bytes (including title)"
+        }
+      },
+      "mqtt": {
+        "title": "Connect to MeshChile",
+        "description": "Uses an independent TLS MQTT connection. Enter credentials authorized to publish to your selected channels.",
+        "data": {
+          "host": "MQTT host",
+          "port": "TLS port",
+          "username": "MQTT username",
+          "password": "MQTT password",
+          "prefix": "MQTT topic prefix",
+          "channels": "Comma-separated channels (case-sensitive)",
+          "sender": "Sender name",
+          "origin_island": "Island identifier (e.g. ABC)",
+          "max_bytes": "Maximum UTF-8 bytes (including title)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to connect over MQTT TLS. Check connectivity and certificates.",
+      "invalid_auth": "The broker rejected the credentials.",
+      "invalid_config": "Invalid configuration. Check channels, prefix, sender and island.",
+      "usb_failed": "Could not verify the Heltec. Check device path, permissions, that the port is free, and the configured alert hashtag."
+    },
+    "abort": {
+      "single_instance_allowed": "Only one instance is allowed.",
+      "already_configured": "Already configured.",
+      "reconfigure_successful": "Configuration updated.",
+      "unique_id_mismatch": "The configured integration identity does not match."
+    }
+  }
+}
