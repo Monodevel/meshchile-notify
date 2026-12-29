@@ -2,7 +2,7 @@
 
 Integración personalizada de Home Assistant para enviar notificaciones a la red MeshCore mediante el firmware Repeater Observer y el protocolo MeshChan.
 
-**Versión: 1.1.0.** Elige uno de estos transportes:
+**Versión: 1.1.1.** Elige uno de estos transportes:
 
 - **USB directo:** funciona sin Internet, mediante la consola del firmware Observer y su función de alertas.
 - **MQTT/TLS:** publica mensajes MeshChan v1 en los canales autorizados de un broker remoto o local.
@@ -69,7 +69,7 @@ data:
 - No se modifican ni se leen claves privadas del firmware. Si usas una clave privada en vez de hashtag, verifica manualmente el destino y desactiva la comprobación de hashtag.
 - Los hashtags tienen una clave derivada del nombre; no son adecuados para información sensible.
 - El límite inicial es 100 bytes (configurable hasta 120); los textos demasiado largos se rechazan sin truncar.
-- Se abre el dispositivo serial por transacción. No se reintenta automáticamente una transmisión no confirmada, ya que pudo haber sido enviada. Una respuesta positiva de la consola no confirma recepción por otro nodo.
+- Algunos adaptadores CP210x reinician el ESP32 al abrir el puerto. El inicio de la integración espera hasta 24 segundos para detectar la consola y conserva el puerto abierto entre notificaciones. Si se pierde la conexión, la siguiente acción puede intentar abrirla de nuevo. Una transmisión no confirmada no se reintenta automáticamente, ya que pudo haber sido enviada. Una respuesta positiva de la consola no confirma recepción por otro nodo.
 
 ## Modo MQTT
 

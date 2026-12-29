@@ -7,14 +7,14 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN, SERVICE_SEND
 from .protocol import ProtocolError, RateLimiter, make_message
 from .transport import TransportError, publish_message
 from .usb_protocol import build_alert_command
-from .usb_transport import publish_usb
+from .usb_transport import UsbConnection, check_usb
 
 PLATFORMS = [Platform.NOTIFY]
 SERVICE_SCHEMA = vol.Schema({
@@ -34,6 +34,20 @@ class MeshChileClient:
         self.rate = RateLimiter()
         self.pending = 0
         self.closed = False
+        self.usb = UsbConnection(self.data) if self.data.get("transport") == "usb" else None
+
+    async def async_check_usb(self, config: dict):
+        """Allow reconfiguration to verify an already-open physical port."""
+        def verify():
+            if self.usb is not None and self.usb.same_port(config):
+                self.usb.check(config)
+            else:
+                check_usb(config)
+
+        async with self.lock:
+            if self.closed:
+                raise TransportError("La integración se está descargando.")
+            await self.hass.async_add_executor_job(verify)
 
     async def async_send(self, channel: str, message: str, title: str | None = None):
         usb = self.data.get("transport", "mqtt") == "usb"
@@ -64,7 +78,7 @@ class MeshChileClient:
                 self.rate.record(time.monotonic())
                 if usb:
                     command = build_alert_command(self.data, channel, message, title)
-                    job = self.hass.async_add_executor_job(publish_usb, self.data, command)
+                    job = self.hass.async_add_executor_job(self.usb.send, command)
                 else:
                     topic, payload = make_message(self.data, channel, message, title)
                     job = self.hass.async_add_executor_job(publish_message, self.data, topic, payload)
@@ -85,8 +99,18 @@ class MeshChileClient:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     client = MeshChileClient(hass, dict(entry.data))
+    if client.usb is not None:
+        try:
+            await client.async_check_usb(client.data)
+        except TransportError as err:
+            raise ConfigEntryNotReady(str(err)) from err
     entry.runtime_data = client
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        if client.usb is not None:
+            await hass.async_add_executor_job(client.usb.close)
+        raise
 
     async def handle(call: ServiceCall):
         await client.async_send(call.data["channel"], call.data["message"], call.data.get("title"))
@@ -103,5 +127,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_remove(DOMAIN, SERVICE_SEND)
     # Avoid reconnecting with the same identity before an in-flight call completes.
     async with client.lock:
-        pass
+        if client.usb is not None:
+            await hass.async_add_executor_job(client.usb.close)
     return True

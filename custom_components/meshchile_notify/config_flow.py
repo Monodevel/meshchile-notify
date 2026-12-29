@@ -1,6 +1,7 @@
 """Visual configuration for MeshChile USB or MQTT transport."""
 from __future__ import annotations
 
+import logging
 import secrets
 import voluptuous as vol
 from homeassistant import config_entries
@@ -15,6 +16,8 @@ from .protocol import ProtocolError, validate_config
 from .transport import AuthError, TransportError, check_connection
 from .usb_protocol import validate_usb_config
 from .usb_transport import check_usb
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _mqtt_schema(values: dict) -> vol.Schema:
@@ -76,7 +79,11 @@ class MeshChileConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data = validate_usb_config(user_input)
                     if previous.get("origin_bridge"):
                         data["origin_bridge"] = previous["origin_bridge"]
-                    await self.hass.async_add_executor_job(check_usb, data)
+                    active = getattr(entry, "runtime_data", None) if entry else None
+                    if active is not None:
+                        await active.async_check_usb(data)
+                    else:
+                        await self.hass.async_add_executor_job(check_usb, data)
                 else:
                     data = validate_config(user_input)
                     data["transport"] = "mqtt"
@@ -86,7 +93,9 @@ class MeshChileConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_config"
             except AuthError:
                 errors["base"] = "invalid_auth"
-            except TransportError:
+            except TransportError as err:
+                if mode == "usb":
+                    _LOGGER.warning("MeshChile USB: %s", err)
                 errors["base"] = "usb_failed" if mode == "usb" else "cannot_connect"
             else:
                 await self.async_set_unique_id(DOMAIN)

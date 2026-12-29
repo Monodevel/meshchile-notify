@@ -39,6 +39,7 @@ class FakePort:
     hashtag="ha-alertas"
     reply=b"  -> OK - test sent, but automatic alerts are OFF (run 'set alert on')\r\n"
     blocked=False
+    boot_attempts=0
     def __init__(self, **kwargs):
         self.kwargs=kwargs
         self.port=None
@@ -47,6 +48,7 @@ class FakePort:
         self.rts=True
         self.rx=bytearray()
         self.writes=[]
+        self.version_commands=0
         self.instances.append(self)
     def open(self):
         if self.blocked:
@@ -63,7 +65,12 @@ class FakePort:
         self.writes.append(raw)
         command=raw.decode().strip()
         if command=="ver":
-            self.rx.extend(b"U: RX, len=55\r\nver\r\n  -> v1.18.0-example-observer\r\n")
+            self.version_commands += 1
+            if self.version_commands <= self.boot_attempts:
+                if self.version_commands == 1:
+                    self.rx.extend(b"Firmware: v1.18.0-example-observer\r\nRepeater ID: fixture\r\n")
+            else:
+                self.rx.extend(b"U: RX, len=55\r\nver\r\n  -> v1.18.0-example-observer\r\n")
         elif command=="get alert.hashtag":
             self.rx.extend(("get alert.hashtag\r\n  -> > #"+self.hashtag+"\r\n").encode())
         elif command.startswith("alert test "):
@@ -118,6 +125,7 @@ class TransportTest(unittest.TestCase):
     def setUp(self):
         FakePort.instances.clear()
         FakePort.blocked=False
+        FakePort.boot_attempts=0
         FakePort.hashtag="ha-alertas"
         FakePort.reply=b" -> OK - test sent, but automatic alerts are OFF\r\n"
         self.sleep=patch.object(usb_transport.time,"sleep",return_value=None)
@@ -166,3 +174,36 @@ class TransportTest(unittest.TestCase):
             with self.assertRaises(TransportError):
                 usb_transport.publish_usb(BASE,command)
         self.assertEqual(FakePort.instances,[])
+
+    def test_waits_for_cli_after_boot_banner(self):
+        FakePort.boot_attempts=2
+        with patch.object(usb_transport,"PROBE_TIMEOUT",.005):
+            usb_transport.check_usb(BASE)
+        port=FakePort.instances[-1]
+        self.assertEqual(port.writes,[b"ver\r",b"ver\r",b"ver\r",b"get alert.hashtag\r"])
+
+    def test_persistent_port_for_two_messages(self):
+        connection=usb_transport.UsbConnection(BASE)
+        try:
+            connection.check()
+            self.assertTrue(FakePort.instances[-1].is_open)
+            connection.send("alert test First")
+            connection.send("alert test Second")
+            self.assertEqual(len(FakePort.instances),1)
+            self.assertEqual(FakePort.instances[-1].writes,
+                [b"ver\r",b"get alert.hashtag\r",
+                 b"get alert.hashtag\r",b"alert test First\r",
+                 b"get alert.hashtag\r",b"alert test Second\r"])
+        finally:
+            connection.close()
+        self.assertFalse(FakePort.instances[-1].is_open)
+
+    def test_revalidate_same_port_without_opening(self):
+        connection=usb_transport.UsbConnection(BASE)
+        try:
+            connection.check()
+            connection.check({**BASE,"verify_hashtag":False})
+            self.assertEqual(len(FakePort.instances),1)
+            self.assertEqual(FakePort.instances[-1].writes,[b"ver\r",b"get alert.hashtag\r"])
+        finally:
+            connection.close()
